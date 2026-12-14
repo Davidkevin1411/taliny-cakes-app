@@ -129,6 +129,7 @@ details p{margin:10px 0}
 .hr{display:grid;justify-items:center;min-width:58px;font:700 18px/1.1 "Playfair Display",Georgia,serif;color:var(--cherry);flex:none}.hr small{font:700 11.5px Nunito,sans-serif;color:var(--mute)}
 .rem{border:2px solid var(--cherry)}.rm{padding:10px 0;border-bottom:1px dashed var(--line)}.rm:last-child{border-bottom:0}.rm p{margin:4px 0 8px}.rm.late b{color:var(--cherry)}.rm .row{gap:8px}
 .lk{display:flex;align-items:center;justify-content:center;text-decoration:none;text-align:center;line-height:1.2;padding:6px 12px}
+.qrbox{position:relative;border-radius:16px;overflow:hidden;background:#000;aspect-ratio:3/4;max-height:52vh;margin:10px auto;width:100%}.qrbox video{width:100%;height:100%;object-fit:cover;display:block}.qrbox i{position:absolute;inset:18%;border:3px solid #fff;border-radius:14px;box-shadow:0 0 0 999px rgba(0,0,0,.35)}
 .ci{border:1.5px solid var(--line);border-radius:14px;padding:10px;margin-top:10px;background:var(--card)}.ci .in{margin:0;min-height:44px}
 .g4{display:grid;grid-template-columns:minmax(0,.8fr) minmax(0,.9fr) minmax(0,1fr) minmax(0,1fr);gap:6px;margin-top:8px}.g4.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
 .g4 label,.sm{font-size:12.5px;font-weight:700;color:var(--mute);display:block}.sm{margin-top:8px}.g4 .in{padding:8px 6px;margin-top:2px}.ci .ic{margin:6px 0 0}
@@ -455,7 +456,7 @@ function rCliList(){
 /* ---------- formulários ---------- */
 const SH={};
 function openSheet(type,d){sheet={type,d:plain(d||{})};drawSheet();$('#ov').classList.add('on');document.body.style.overflow='hidden'}
-function closeSheet(){sheet=null;$('#ov').classList.remove('on');document.body.style.overflow=''}
+function closeSheet(){if(typeof qrStop==='function')qrStop();sheet=null;$('#ov').classList.remove('on');document.body.style.overflow=''}
 function drawSheet(){const o=SH[sheet.type](sheet.d);$('#sh-t').textContent=o.t;$('#sh-b').innerHTML=o.b;$('#sh-f').innerHTML=o.f;if(o.after)o.after()}
 const val=id=>{const e=document.getElementById(id);return e?e.value:''};
 
@@ -606,8 +607,11 @@ function rCompras(){
   const cs=S.com.filter(c=>(c.d||'').slice(0,7)===month).sort((a,b)=>(b.d||'').localeCompare(a.d||'')||(b.u||0)-(a.u||0));
   const gasto=cs.reduce((a,c)=>a+comTot(c),0),env=costEnvMonth(month),dif=env-gasto;
   el.innerHTML=`<h2 class="vt">Compras</h2>
-  ${smpImg?`<p class="mute">Tire uma foto do cupom fiscal e o app lê os itens, as quantidades e os valores. Depois você confere e salva.</p>
-  <div class="grid2"><label class="btn lk">Tirar foto do cupom<input type="file" id="cupom" accept="image/*" capture="environment" hidden></label><label class="btn alt lk">Escolher da galeria<input type="file" id="cupom2" accept="image/*" hidden></label></div>`:`<p class="note">A leitura automática do cupom funciona quando o app está aberto com login no Claude. Aqui dá para lançar a compra à mão.</p>`}
+  <p class="mute">Leia o QR code do cupom fiscal: o app busca os itens, quantidades e valores direto na Sefaz. Depois você confere e salva.</p>
+  <button class="btn full" data-a="qrOpen">Ler QR code do cupom</button>
+  <button class="btn alt full" data-a="qrLink">Colar link do cupom</button>
+  ${smpImg?`<p class="mute">Cupom sem QR code? Tire uma foto e o app lê os itens.</p>
+  <div class="grid2"><label class="btn lk">Tirar foto do cupom<input type="file" id="cupom" accept="image/*" capture="environment" hidden></label><label class="btn alt lk">Escolher da galeria<input type="file" id="cupom2" accept="image/*" hidden></label></div>`:``}
   <button class="btn ghost full" data-a="newCom">+ Lançar compra à mão</button>
   <div class="mnav"><button data-a="month" data-v="-1" aria-label="Mês anterior">‹</button><h2>${monthLabel(month)}</h2><button data-a="month" data-v="1" aria-label="Próximo mês">›</button></div>
   <div class="envs"><div class="env c"><div class="k">Envelope do custo</div><div class="a">${R(env)}</div><div class="s">O que as vendas do mês separaram pra repor material.</div></div>
@@ -670,6 +674,53 @@ ${lista}
     const m={not_granted:'A leitura precisa da sua permissão para usar o Claude. Sem ela, lance a compra à mão.',rate_limited:'Limite de uso atingido agora. Tente de novo mais tarde ou lance à mão.',image_rejected:'Essa foto não foi aceita. Tente outra imagem (JPG ou PNG).',invalid_json:'Não consegui entender o cupom. Tente uma foto mais nítida.',empty_completion:'Não consegui entender o cupom. Tente uma foto mais nítida.',session_expired:'Entre de novo na sua conta do Claude e tente outra vez.'}[c]||'Não deu para ler agora. Tente de novo em instantes.';
     $('#sh-b').innerHTML=`<p class="note warn">${m}</p>`;$('#sh-f').innerHTML='<button class="btn ghost" data-a="close">Fechar</button><button class="btn" data-a="newCom">Lançar à mão</button>';
     if(['not_granted','sampling_disabled','not_declared','capability_disabled','capability_removed','images_unavailable'].includes(c)){smpImg=false;if(view==='compras')rCompras()}}
+}
+
+/* ---------- leitura do QR code da NFC-e ---------- */
+const NFCE='https://taliny-nfce.david-kevin1411.workers.dev/';
+let qrStream=null,qrRaf=0,qrBusy=false;
+const semAc=s=>String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+const STOP=new Set(['de','da','do','das','dos','em','e','com','para','tipo']);
+function matchIng(desc){const dt=semAc(desc).split(/[^a-z0-9]+/).filter(Boolean);let best=null,bs=0,bn=0;
+  S.ing.forEach(g=>{const it=semAc(g.n).replace(/\(.*?\)/g,' ').split(/[^a-z0-9]+/).filter(t=>t&&!STOP.has(t)&&!/^\d/.test(t));if(!it.length)return;
+    let hit=0;it.forEach(t=>{if(dt.some(d=>d===t||(t.length>=4&&d.length>=3&&(d.startsWith(t.slice(0,4))||t.startsWith(d)))||(t.length<4&&d===t)))hit++});
+    const sc=hit/it.length;if(hit&&(sc>bs||(sc===bs&&hit>bn))){best=g;bs=sc;bn=hit}});
+  return bs>=0.5?best:null}
+function embDe(desc,un){const m=String(desc).toUpperCase().match(/(\d+(?:[.,]\d+)?)\s*(KG|GRS?|G|LTS?|L|ML|UNID|UND|UN|DZ)\b/);
+  if(un==='KG')return{eq:1000,eu:'g'};if(!m)return null;let q=parseFloat(m[1].replace(',','.'));const u=m[2];
+  if(u==='KG')return{eq:q*1000,eu:'g'};if(u==='G'||u.startsWith('GR'))return{eq:q,eu:'g'};if(u==='L'||u.startsWith('LT'))return{eq:q*1000,eu:'ml'};if(u==='ML')return{eq:q,eu:'ml'};if(u==='DZ')return{eq:q*12,eu:'un'};return{eq:q,eu:'un'}}
+function comFromNfce(r){const itens=(r.itens||[]).map(x=>{let un=String(x.unidade||'UN').toUpperCase();if(un==='PC'||un==='UND'||un==='UNID')un='UN';if(!CUN.includes(un))un='UN';
+    const q=N(x.quantidade)||1,vu=N(x.valor_unitario),vt=N(x.valor_total)||Math.round(q*vu*100)/100,g=matchIng(x.descricao),e=embDe(x.descricao,un);
+    const it={n:String(x.descricao||'').slice(0,120),q,un,vu,vt,i:g?g.id:'',eq:'',eu:'',ep:''};
+    if(g){if(e){it.eq=e.eq;it.eu=e.eu}else if(g.un==='un'){it.eq=1;it.eu='un'}else it.eu=g.un;it.ep=vu}
+    return it});
+  return{d:/^\d{4}-\d{2}-\d{2}$/.test(String(r.data))?r.data:today(),loja:titleCase(r.loja||''),itens,totCupom:N(r.total),aviso:itens.length?'Itens trazidos da Sefaz. Confira se cada um está ligado ao ingrediente certo e o tamanho da embalagem.':'A Sefaz não mostrou itens nesse cupom.'}}
+function qrStop(){if(qrRaf)cancelAnimationFrame(qrRaf);qrRaf=0;if(qrStream){qrStream.getTracks().forEach(t=>t.stop());qrStream=null}}
+let jsqrP=null;function loadJsQR(){if(window.jsQR)return Promise.resolve();if(!jsqrP)jsqrP=new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.min.js';s.onload=ok;s.onerror=()=>{jsqrP=null;no()};document.head.appendChild(s)});return jsqrP}
+function sheetRaw(t,b,f){sheet={type:'raw',d:{}};$('#sh-t').textContent=t;$('#sh-b').innerHTML=b;$('#sh-f').innerHTML=f;$('#ov').classList.add('on');document.body.style.overflow='hidden'}
+async function qrOpen(){
+  sheetRaw('Ler QR code do cupom',`<p class="mute">Aponte a câmera para o QR code do cupom fiscal, aquele quadradinho no fim do cupom.</p><div class="qrbox"><video id="qrv" playsinline muted autoplay></video><i></i></div><p id="qrs" class="note">Abrindo a câmera…</p>
+  <label class="btn alt lk full">A câmera não abriu? Tire uma foto do QR<input type="file" id="qrfoto" accept="image/*" capture="environment" hidden></label>`,'<button class="btn ghost" data-a="close">Cancelar</button><button class="btn alt" data-a="qrLink">Colar link</button>');
+  try{await loadJsQR()}catch(e){$('#qrs').textContent='Sem internet para carregar o leitor. Tente de novo.';return}
+  try{qrStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false})}catch(e){$('#qrs').className='note warn';$('#qrs').textContent='Não consegui abrir a câmera. Libere a câmera para o app nos Ajustes do iPhone ou use o botão de foto abaixo.';return}
+  if(!sheet||sheet.type!=='raw'){qrStop();return}
+  const v=$('#qrv');v.srcObject=qrStream;try{await v.play()}catch(e){}
+  $('#qrs').textContent='Procurando o QR code…';
+  const c=document.createElement('canvas'),x=c.getContext('2d',{willReadFrequently:true});
+  const tick=()=>{if(!qrStream)return;if(v.readyState>=2&&v.videoWidth){const w=Math.min(720,v.videoWidth),h=Math.round(v.videoHeight*w/v.videoWidth);c.width=w;c.height=h;x.drawImage(v,0,0,w,h);const r=jsQR(x.getImageData(0,0,w,h).data,w,h,{inversionAttempts:'dontInvert'});if(r&&r.data){qrFound(r.data);return}}qrRaf=requestAnimationFrame(tick)};
+  qrRaf=requestAnimationFrame(tick);
+}
+async function qrFromPhoto(file){try{await loadJsQR()}catch(e){toast('Sem internet para ler o QR');return}
+  const img=new Image();const u=URL.createObjectURL(file);img.onload=()=>{const c=document.createElement('canvas');const s=Math.min(1,1400/Math.max(img.width,img.height));c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);const x=c.getContext('2d');x.drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);
+    const r=jsQR(x.getImageData(0,0,c.width,c.height).data,c.width,c.height);if(r&&r.data)qrFound(r.data);else{const s2=$('#qrs');if(s2){s2.className='note warn';s2.textContent='Não achei o QR code nessa foto. Tente chegar mais perto, com boa luz.'}else toast('Não achei o QR code nessa foto')}};img.src=u}
+function qrFound(txt){qrStop();if(!/\d{44}/.test(txt)&&!/sefaz/i.test(txt)){sheetRaw('Ler QR code do cupom','<p class="note warn">Esse QR code não é de cupom fiscal. Procure o QR que fica no fim do cupom, perto da chave de acesso.</p>','<button class="btn ghost" data-a="close">Fechar</button><button class="btn" data-a="qrOpen">Tentar de novo</button>');return}buscarNfce(txt)}
+async function buscarNfce(txt){
+  sheetRaw('Buscando na Sefaz','<p class="note">Buscando os itens do cupom na Sefaz…</p>','<button class="btn ghost" data-a="close">Cancelar</button>');
+  try{const r=await fetch(NFCE+'?p='+encodeURIComponent(txt.trim()));const d=await r.json().catch(()=>({erro:'Resposta inesperada.'}));
+    if(!sheet||sheet.type!=='raw')return;
+    if(!r.ok||d.erro){sheetRaw('Não deu certo',`<p class="note warn">${esc(d.erro||'Não consegui buscar esse cupom agora.')}</p>`,'<button class="btn ghost" data-a="close">Fechar</button><button class="btn" data-a="newCom">Lançar à mão</button>');return}
+    const c=comFromNfce(d);if(!c.itens.length)c.itens=[{q:1,un:'UN'}];openSheet('com',c);
+  }catch(e){if(!sheet||sheet.type!=='raw')return;sheetRaw('Sem conexão','<p class="note warn">Não consegui falar com a Sefaz. Confira a internet e tente de novo.</p>','<button class="btn ghost" data-a="close">Fechar</button><button class="btn" data-a="qrOpen">Tentar de novo</button>')}
 }
 
 /* ---------- caixas e avisos ---------- */
@@ -768,6 +819,9 @@ async function act(a,v,id,el){
     (o.ing||[]).forEach(x=>put('ing',{...x}));(o.prod||[]).forEach(x=>put('prod',{...x}));if(o.cfg)setCfg({...o.cfg});
     seg='rec';go('produtos');toast('Produtos da Taliny Cakes carregados');break}
   case 'hideInst':$('#inst').hidden=true;try{localStorage.setItem('docepreco.inst','1')}catch(e){}break;
+  case 'qrOpen':qrStop();qrOpen();break;
+  case 'qrLink':qrStop();sheetRaw('Colar link do cupom','<p class="mute">Leia o QR code com a câmera do iPhone, toque e segure no link que aparecer, escolha Copiar e cole aqui.</p><label class="f">Link do cupom<input id="qrl" inputmode="url" placeholder="nfce.sefaz.ce.gov.br/pages/ShowNFCe.html?p=…" autocomplete="off"></label>','<button class="btn ghost" data-a="close">Cancelar</button><button class="btn" data-a="qrGo">Buscar itens</button>');break;
+  case 'qrGo':{const t=val('qrl');if(!/\d{44}/.test(t)){toast('Cole o link completo do cupom');break}buscarNfce(t);break}
   case 'wipe':if(await ask('<b>Apagar tudo?</b> Ingredientes, receitas, pedidos, vendas, compras e clientes. Não dá pra desfazer. Copie o backup antes, se quiser guardar.','Apagar tudo')){for(const l of LISTS)[...S[l]].forEach(x=>del(l,x.id));closeSheet();go('inicio');toast('Dados apagados')}break;
   }
 }
@@ -796,7 +850,8 @@ document.addEventListener('change',e=>{const t=e.target;if(!sheet||!t.closest('#
     const u=document.getElementById('ul-'+i);if(u)u.innerHTML=updLine(it)}}
   if(sheet.type==='ven'){if(t.id==='f-c')$('#newc').hidden=t.value!=='__new';if(t.id==='f-p'){const v=defPrice(prodById(t.value));if(v)$('#f-v').value=inp(v)}updVenX()}
 });
-document.addEventListener('change',e=>{const t=e.target;if(t.id==='cupom'||t.id==='cupom2'){const f=t.files&&t.files[0];if(f)scanCupom(f);t.value=''}});
+document.addEventListener('change',e=>{const t=e.target;if(t.id==='qrfoto'){const f=t.files&&t.files[0];if(f)qrFromPhoto(f);t.value='';return}
+  if(t.id==='cupom'||t.id==='cupom2'){const f=t.files&&t.files[0];if(f)scanCupom(f);t.value=''}});
 window.addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(VIEWS.includes(h)&&h!==view){view=h;render()}});
 
 render();
